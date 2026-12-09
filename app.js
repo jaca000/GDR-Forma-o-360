@@ -2851,12 +2851,17 @@ async function toggleFeeProofDelivered(id, delivered) {
   }
 }
 function printPaymentProof(id) {
+  openDigitalPaymentProof(id);
+}
+function printPaymentProofPaper(id) {
+  if (!paymentProofData(id)) return;
   const f = state.monthlyFees.find((x) => x.id === id),
     a = state.athletes.find((x) => x.id === f?.athleteId);
   if (!f || !a) return;
   const number = f.paymentNumber || f.reference,
     body = `<div class="receipt"><h2>Comprovativo interno de pagamento</h2><p>Confirma-se o registo interno do pagamento de <b>10,00 €</b> por <b>${esc(a.name)}</b>, referente à mensalidade de <b>${new Date(f.month + "-01T12:00:00").toLocaleDateString("pt-PT", { month: "long", year: "numeric" })}</b>, época <b>${esc(f.season)}</b>.</p><table class="report-table"><tr><th>Número de pagamento</th><td>${esc(number)}</td></tr><tr><th>Atleta</th><td>${esc(a.name)}</td></tr><tr><th>Escalão</th><td>${esc(a.group)}</td></tr><tr><th>Valor</th><td>10,00 €</td></tr><tr><th>Método</th><td>${esc(f.method)}</td></tr><tr><th>Data</th><td>${fmt(f.paymentDate)}</td></tr></table><div class="signature">Validação GDR<br><br>________________________________</div><p class="meta"><b>Documento interno, sem valor fiscal.</b> Não constitui fatura nem documento fiscal.</p></div>`;
   const w = window.open("", "_blank");
+  if (!w) return toast("Permite abrir a janela do comprovativo para imprimir ou guardar o PDF.");
   w.document.write(
     printDoc(
       "Comprovativo interno de pagamento",
@@ -2867,6 +2872,120 @@ function printPaymentProof(id) {
     ),
   );
   w.document.close();
+}
+
+// Comprovativos digitais: apenas dados do pagamento, sem contactos ou notas privadas.
+function paymentProofData(id) {
+  const fee = state.monthlyFees.find((item) => item.id === id);
+  const athlete = state.athletes.find((item) => item.id === fee?.athleteId);
+  if (!user || !fee || !athlete || fee.status !== "Pago") return null;
+  if (user.role === "parent" && !(user.athleteIds || []).includes(athlete.id)) return null;
+  const month = /^\d{4}-\d{2}$/.test(fee.month) ? new Date(fee.month + "-01T12:00:00").toLocaleDateString("pt-PT", { month: "long", year: "numeric" }) : String(fee.month || "");
+  return {
+    id: fee.id, athlete: athlete.name, group: athlete.group,
+    month, season: fee.season, amount: "10,00 €", method: fee.method,
+    date: fmt(fee.paymentDate), number: fee.paymentNumber || fee.reference || fee.id,
+  };
+}
+function paymentProofText(proof) {
+  return [
+    "GDR Formação 360 — Registo de pagamento", "",
+    `Atleta: ${proof.athlete}`, `Escalão: ${proof.group}`,
+    `Mensalidade: ${proof.month} · Época ${proof.season}`,
+    `Valor pago: ${proof.amount}`, `Método: ${proof.method}`,
+    `Data do pagamento: ${proof.date}`, `N.º de pagamento: ${proof.number}`, "",
+    "Pagamento registado. Obrigado por fazerem parte da família GDR!", "",
+    "Comprovativo interno, sem valor fiscal. Não constitui fatura nem documento fiscal.",
+  ].join("\n");
+}
+function closeDigitalPaymentProof() {
+  const dialog = $("digitalPaymentProof");
+  if (dialog) { dialog.close(); dialog.remove(); }
+}
+function openDigitalPaymentProof(id) {
+  const proof = paymentProofData(id);
+  if (!proof) return toast("O comprovativo só está disponível para pagamentos registados como pagos.");
+  closeDigitalPaymentProof();
+  const dialog = document.createElement("dialog");
+  dialog.id = "digitalPaymentProof";
+  dialog.setAttribute("aria-labelledby", "digitalProofTitle");
+  dialog.style.cssText = "width:min(560px,calc(100% - 24px));max-height:90dvh;overflow:auto;border:1px solid #ddd;border-radius:20px;padding:24px;color:#171717;background:#fff;box-shadow:0 24px 80px #0005";
+  dialog.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px"><h3 id="digitalProofTitle" style="margin:0">Registo de pagamento</h3><button class="btn btn-small btn-ghost" onclick="closeDigitalPaymentProof()" aria-label="Fechar comprovativo">Fechar</button></div><p class="muted">Partilha em privado com o pai, mãe ou encarregado de educação do atleta.</p><div style="border:1px solid #eee;border-radius:14px;padding:18px;background:#fafafa"><strong>${esc(proof.athlete)}</strong><p>${esc(proof.month)} · ${esc(proof.season)}</p><p><b>${esc(proof.amount)} · Pago</b><br>${esc(proof.method)} · ${esc(proof.date)}</p><small>N.º ${esc(proof.number)}</small></div><p id="digitalProofStatus" role="status">A preparar imagem…</p><div style="display:grid;gap:10px"><button id="digitalProofShare" class="btn btn-primary" disabled>Partilhar imagem / WhatsApp</button><button id="digitalProofDownload" class="btn btn-secondary" disabled>Descarregar comprovativo (imagem)</button><a id="digitalProofWhatsApp" class="btn btn-secondary" target="_blank" rel="noopener noreferrer">Abrir mensagem no WhatsApp</a><button id="digitalProofCopy" class="btn btn-secondary">Copiar mensagem</button><button id="digitalProofPrint" class="btn btn-ghost">Imprimir / Guardar PDF</button></div><p class="muted" style="font-size:13px">No telemóvel, escolhe o WhatsApp na partilha da imagem. No computador, descarrega a imagem e anexa-a à conversa. Confirma sempre o destinatário antes de enviar.</p><p class="muted" style="font-size:12px">Documento interno, sem valor fiscal. A abertura ou partilha não confirma a entrega. Usa «Marcar entregue» apenas depois de enviares o comprovativo.</p>`;
+  $("app").appendChild(dialog);
+  const text = paymentProofText(proof);
+  $("digitalProofWhatsApp").href = "https://wa.me/?text=" + encodeURIComponent(text);
+  $("digitalProofCopy").onclick = async () => {
+    try { await navigator.clipboard.writeText(text); toast("Mensagem copiada"); }
+    catch (_) { toast("Não foi possível copiar. Usa a opção WhatsApp."); }
+  };
+  $("digitalProofPrint").onclick = () => printPaymentProofPaper(id);
+  dialog.showModal();
+  createPaymentProofImage(proof).then((blob) => {
+    if (!dialog.isConnected) return;
+    const filename = `GDR-Pagamento-${String(proof.number).replace(/[^a-zA-Z0-9_-]/g, "-")}.png`;
+    const file = new File([blob], filename, { type: "image/png" });
+    const download = () => {
+      const url = URL.createObjectURL(blob), link = document.createElement("a");
+      link.href = url; link.download = filename;
+      dialog.appendChild(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      toast("Comprovativo descarregado. Anexa-o à conversa privada no WhatsApp.");
+    };
+    const share = $("digitalProofShare"), save = $("digitalProofDownload");
+    const canShare = typeof navigator.share === "function" && typeof navigator.canShare === "function" && navigator.canShare({ files: [file] });
+    share.textContent = canShare ? "Partilhar imagem / WhatsApp" : "Descarregar imagem para enviar no WhatsApp";
+    share.disabled = save.disabled = false;
+    save.onclick = download;
+    share.onclick = async () => {
+      if (!canShare) return download();
+      try { await navigator.share({ files: [file] }); }
+      catch (error) {
+        if (error.name !== "AbortError") {
+          $("digitalProofStatus").textContent = "Não foi possível partilhar neste dispositivo. Descarrega a imagem e anexa-a no WhatsApp.";
+        }
+      }
+    };
+    $("digitalProofStatus").textContent = "Comprovativo digital pronto. Escolhe como queres enviar.";
+  }).catch(() => {
+    if (dialog.isConnected) $("digitalProofStatus").textContent = "Não foi possível preparar a imagem. Podes enviar a mensagem ou guardar o PDF.";
+  });
+}
+async function createPaymentProofImage(proof) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1080; canvas.height = 1400;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Imagem indisponível");
+  ctx.fillStyle = "#f3f4f6"; ctx.fillRect(0, 0, 1080, 1400);
+  ctx.fillStyle = "#fff"; ctx.fillRect(40, 40, 1000, 1320);
+  ctx.fillStyle = "#b5121b"; ctx.fillRect(40, 40, 1000, 14);
+  const logo = new Image();
+  logo.src = new URL("logo-formacao-gdr.png", location.href).href;
+  try {
+    await Promise.race([logo.decode(), new Promise((_, reject) => setTimeout(() => reject(new Error("Logo indisponível")), 4000))]);
+    const scale = Math.min(210 / logo.naturalWidth, 160 / logo.naturalHeight);
+    ctx.drawImage(logo, 90, 85, logo.naturalWidth * scale, logo.naturalHeight * scale);
+  } catch (_) { /* A identidade textual mantém-se mesmo sem o ficheiro do logo. */ }
+  const write = (value, x, y, size, color = "#202124", bold = false, max = 900) => {
+    ctx.font = `${bold ? "700" : "400"} ${size}px Arial, sans-serif`;
+    ctx.fillStyle = color; ctx.fillText(String(value || "—"), x, y, max);
+  };
+  write("GDR Formação 360", 330, 147, 42, "#991019", true, 660);
+  write("Faro do Alentejo", 330, 194, 27, "#666", false, 660);
+  write("REGISTO DE PAGAMENTO", 90, 310, 38, "#991019", true);
+  write("MENSALIDADE CONFIRMADA", 90, 365, 25, "#167545", true);
+  write(proof.amount, 90, 450, 66, "#167545", true);
+  const rows = [["ATLETA", proof.athlete], ["ESCALÃO", proof.group], ["MÊS / ÉPOCA", `${proof.month} · ${proof.season}`], ["MÉTODO DE PAGAMENTO", proof.method], ["DATA DO PAGAMENTO", proof.date], ["NÚMERO DE PAGAMENTO", proof.number]];
+  rows.forEach(([label, value], index) => {
+    const y = 520 + index * 100;
+    write(label, 90, y, 20, "#666", true);
+    write(value, 90, y + 42, 33, "#202124", true);
+    ctx.fillStyle = "#ececec"; ctx.fillRect(90, y + 61, 900, 1);
+  });
+  write("Obrigado por fazerem parte da família GDR!", 90, 1170, 30, "#991019", true);
+  write("Não formamos apenas jogadores, formamos pessoas.", 90, 1220, 25);
+  write("Comprovativo interno, sem valor fiscal.", 90, 1290, 22, "#666");
+  write("Não constitui fatura nem documento fiscal.", 90, 1325, 22, "#666");
+  return new Promise((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("Não foi possível criar a imagem")), "image/png"));
 }
 
 function allEvents() {

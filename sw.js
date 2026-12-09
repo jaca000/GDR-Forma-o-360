@@ -1,4 +1,4 @@
-const CACHE = "gdr-formacao-360-v17-11";
+const CACHE = "gdr-formacao-360-v17-12-whatsapp";
 const ASSETS = [
   "./",
   "./index.html",
